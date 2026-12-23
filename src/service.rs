@@ -52,6 +52,7 @@ enum Target {
 
 impl FetchService {
     /// A service that calls the global `fetch`.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }

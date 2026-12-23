@@ -2,7 +2,7 @@
 //!
 //! Runs under `wrangler dev` and fetches its own origin, so it only makes sense
 //! locally or in CI. Every `/test-*` route returns `200 {"ok":true,...}` on
-//! success and `500 {"ok":false,"error":...}` on failure. `run.sh` drives it.
+//! success and `500 {"ok":false,"error":...}` on failure. `just smoke` drives it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use bytes::Bytes;
-use futures_util::future::{select, Either};
 use futures_util::StreamExt as _;
+use futures_util::future::{Either, select};
 use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Empty, Full};
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ use tower_worker_fetch::{
 use worker::js_sys::{Function, Promise, Reflect};
 use worker::wasm_bindgen::closure::Closure;
 use worker::wasm_bindgen::{JsCast as _, JsValue};
-use worker::{event, Context, Delay, Env, HttpRequest, Result};
+use worker::{Context, Delay, Env, HttpRequest, Result, event};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 /// What every `/test-*` route produces: the JSON to report, or why it failed.
@@ -182,7 +182,7 @@ fn observe_fetch() {
             LAST_FETCH_SIGNAL.set(signal);
             let has_cf = Reflect::get(&request, &JsValue::from_str("cf"))
                 .ok()
-                .filter(|cf| cf.is_object())
+                .filter(JsValue::is_object)
                 .is_some_and(|cf| {
                     worker::js_sys::Object::keys(cf.unchecked_ref::<worker::js_sys::Object>())
                         .length()
@@ -352,11 +352,11 @@ async fn test_timeout_ok(origin: &str) -> TestResult {
 /// `Redirect` through global fetch, plus the two things the re-wrap must
 /// preserve: the streamed body and the signal.
 async fn test_redirect(origin: &str) -> TestResult {
+    const PAYLOAD: &[u8] = b"manual redirect body";
     redirect_modes(FetchService::new(), origin).await?;
 
     // Manual + POST body against `/echo`: the re-wrapped Request carries
     // the streamed body.
-    const PAYLOAD: &[u8] = b"manual redirect body";
     let mut req = http::Request::post(format!("{origin}/echo"))
         .body(Full::new(Bytes::from_static(PAYLOAD)))?;
     req.extensions_mut().insert(Redirect::Manual);
@@ -489,7 +489,7 @@ where
             result?;
             Ok(false)
         }
-        Either::Right((_, fut)) => {
+        Either::Right(((), fut)) => {
             drop(fut);
             Ok(true)
         }
@@ -618,7 +618,10 @@ async fn redirect_modes(svc: FetchService, origin: &str) -> std::result::Result<
         "manual: status 302",
     )?;
     ensure(
-        resp.headers().get("location").map(|v| v.as_bytes()) == Some(REDIRECT_LOCATION.as_bytes()),
+        resp.headers()
+            .get("location")
+            .map(http::HeaderValue::as_bytes)
+            == Some(REDIRECT_LOCATION.as_bytes()),
         "manual: Location header intact",
     )?;
     resp.into_body().collect().await?;

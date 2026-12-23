@@ -1,45 +1,89 @@
+[workspace]
+resolver = "3"
+members = ["examples/smoke"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+tower-worker-fetch = { path = "." }
+
+bytes = "1"
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+tower = { version = "0.5", default-features = false, features = ["util"] }
+web-sys = "0.3"
+worker = { version = "0.9", features = ["http"] }
+
 [package]
 name = "tower-worker-fetch"
 version = "0.3.0"
 description = "A tower::Service over the Cloudflare Workers fetch API, typed with the http crate"
-edition = "2021"
-rust-version = "1.91"
-license = "MIT OR Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 repository = "https://github.com/sagikazarmark/tower-worker-fetch"
 keywords = ["tower", "cloudflare", "workers", "fetch", "http"]
 categories = ["web-programming::http-client", "wasm", "asynchronous"]
 
-[workspace]
-members = ["examples/smoke"]
-
 [dependencies]
-bytes = "1"
-http = "1"
-http-body = "1"
+bytes = { workspace = true }
+http = { workspace = true }
+http-body = { workspace = true }
 pin-project-lite = "0.2"
 tower-service = "0.3"
-worker = { version = "0.9", features = ["http"] }
 # `worker` enables these too; declared so this crate does not depend on that staying true.
-web-sys = { version = "0.3", features = ["AbortController", "AbortSignal", "Request", "RequestInit", "RequestRedirect", "Response", "WorkerGlobalScope"] }
+web-sys = { workspace = true, features = [
+    "AbortController",
+    "AbortSignal",
+    "Request",
+    "RequestInit",
+    "RequestRedirect",
+    "Response",
+    "WorkerGlobalScope",
+] }
+worker = { workspace = true }
 
 [dev-dependencies]
-http-body-util = "0.1"
-tower = { version = "0.5", default-features = false, features = ["util"] }
-
-[package.metadata.docs.rs]
-default-target = "wasm32-unknown-unknown"
-targets = ["wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"]
+http-body-util = { workspace = true }
+tower = { workspace = true }
 
 # For the smoke Worker's wasm (`worker-build --release`); irrelevant to the library.
 [profile.release]
 opt-level = "s"
 
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+default-target = "wasm32-unknown-unknown"
+targets = []
+
 [workspace.metadata.release]
-# The Release workflow commits the version bump, without a signing key.
-# sign-commit = true
-sign-tag = true
+# Keep the private smoke Worker out of the release version group.
+release = false
 shared-version = true
+consolidate-commits = true
 allow-branch = ["main"]
 pre-release-commit-message = "chore: release v{{version}}"
 tag-message = "Release {{version}}"
 tag-name = "v{{version}}"
+
+[package.metadata.release]
+release = true

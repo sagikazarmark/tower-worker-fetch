@@ -4,39 +4,95 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/sagikazarmark/tower-worker-fetch/badge?style=flat-square)](https://securityscorecards.dev/viewer/?uri=github.com/sagikazarmark/tower-worker-fetch)
 [![crates.io](https://img.shields.io/crates/v/tower-worker-fetch?style=flat-square)](https://crates.io/crates/tower-worker-fetch)
 [![docs.rs](https://img.shields.io/docsrs/tower-worker-fetch?style=flat-square)](https://docs.rs/tower-worker-fetch)
+[![Rust version](https://img.shields.io/crates/msrv/tower-worker-fetch?style=flat-square)](https://crates.io/crates/tower-worker-fetch)
 
-A [`tower::Service`](https://docs.rs/tower-service/latest/tower_service/trait.Service.html) over the Cloudflare Workers `fetch` API, typed with the [`http`](https://docs.rs/http) crate.
+**Use Cloudflare Workers `fetch` as a [Tower service](https://docs.rs/tower-service/latest/tower_service/trait.Service.html).**
 
-The Workers mirror of [`tower-reqwest`](https://crates.io/crates/tower-reqwest): a small, generic service whose `call` performs a
-Workers `fetch`, so anything built around `http::Request` / `http::Response` and tower
-(API clients, tonic-style stacks, your own middleware) runs inside a Worker without
-knowing about `worker::Request`.
+Keep your API clients and middleware built around `http::Request` and `http::Response`.
+`FetchService` sends those requests through the Worker's global `fetch` or a service
+binding. It plays the same role on Workers as [`tower-reqwest`](https://crates.io/crates/tower-reqwest)
+does on native hosts.
+
+[Examples](https://github.com/sagikazarmark/tower-worker-fetch/tree/main/examples/smoke) · [Documentation](#documentation) · [API reference](https://docs.rs/tower-worker-fetch)
+
+## Features
+
+- 🔌 **Service bindings** — Call another Worker without changing your client’s request types.
+- 🌊 **Streaming bodies** — Send and receive `http_body` frames without buffering the whole exchange.
+- ⏱️ **Timeouts and cancellation** — Set a deadline, supply an abort signal or drop the unfinished response.
+- ↪️ **Redirect control** — Follow redirects or inspect the original status and `Location` header.
+- 🔎 **Error details** — Identify which stage failed and inspect the JavaScript error and its causes.
+
+## Quick start
+
+In an existing [Rust Worker](https://developers.cloudflare.com/workers/languages/rust/)
+targeting `wasm32-unknown-unknown`, add:
+
+```bash
+cargo add tower-worker-fetch bytes http http-body-util
+cargo add tower --features util
+```
+
+Add this helper to `src/lib.rs` and call `fetch_page().await` from your Worker’s
+fetch handler. It returns the HTTP status and the response bytes, including for
+non-success statuses.
 
 ```rust,no_run
 use bytes::Bytes;
-use http_body_util::{BodyExt as _, Full};
+use http_body_util::{BodyExt as _, Empty};
 use tower::ServiceExt as _;
 use tower_worker_fetch::FetchService;
 
-# async fn example(env: worker::Env) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-let svc = FetchService::new();                       // global fetch
-let svc = FetchService::from(env.service("API")?);   // or a service binding
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-let req = http::Request::post("https://example.com/things")
-    .header("content-type", "application/json")
-    .body(Full::new(Bytes::from_static(b"{}")))?;
+async fn fetch_page() -> Result<(http::StatusCode, Bytes), BoxError> {
+    let req = http::Request::get("https://example.com/")
+        .body(Empty::<Bytes>::new())?;
+    let resp = FetchService::new().oneshot(req).await?;
+    let status = resp.status();
+    let body = resp.into_body().collect().await?.to_bytes();
+    Ok((status, body))
+}
+```
 
-let resp: http::Response<tower_worker_fetch::Body> = svc.oneshot(req).await?;
-let status = resp.status();
-let body = resp.into_body().collect().await?.to_bytes();
-# let _ = (status, body);
-# Ok(())
-# }
+For a service binding named `API`, pass the handler’s `worker::Env` to the helper
+and replace `FetchService::new()` with `FetchService::from(env.service("API")?)`.
+Before adding credentials, check the [redirect policy](#redirects): Workers
+forwards headers even across origins.
+
+## Examples
+
+[Run the smoke Worker locally](https://github.com/sagikazarmark/tower-worker-fetch/tree/main/examples/smoke)
+to try POST bodies, streaming, cancellation, redirects, service bindings and Tower middleware.
+
+## Documentation
+
+| I want to… | Start here |
+|---|---|
+| Reuse Tower middleware | [Composing with Tower layers on Workers](#composing-with-tower-layers-on-workers) |
+| Set a timeout, cancel a request or handle redirects | [Request extensions](#request-extensions) |
+| Stream a request or response | [Bodies](#bodies) |
+| Diagnose a failed fetch | [Errors](#errors) |
+| Browse all types and methods | [API reference](https://docs.rs/tower-worker-fetch) |
+
+## Platform support
+
+The service runs only on Cloudflare Workers, on `wasm32-unknown-unknown`
+without the `atomics` target feature. See [Threading](#threading) for why.
+
+### Host builds
+
+Native builds support `cargo check`, tests, documentation and rust-analyzer.
+Polling a fetch on a native host panics inside wasm-bindgen. If your client
+uses a different native transport, add this dependency only for wasm32:
+
+```bash
+cargo add tower-worker-fetch --target 'cfg(target_arch = "wasm32")'
 ```
 
 ## What you get
 
-| | `tower-reqwest` | `tower-worker-fetch` |
+| Interface | `tower-reqwest` | `tower-worker-fetch` |
 |---|---|---|
 | Request | `http::Request<B>` | `http::Request<B>`, `B: http_body::Body<Data = Bytes> + 'static` |
 | Response | `http::Response<reqwest::Body>` | `http::Response<tower_worker_fetch::Body>` (streaming) |
@@ -46,53 +102,61 @@ let body = resp.into_body().collect().await?.to_bytes();
 | Redirects | `reqwest::redirect::Policy` | `Redirect::Follow` / `Redirect::Manual` in request extensions |
 | Target | native | `wasm32-unknown-unknown` on Cloudflare Workers |
 
-The crate is deliberately glue: request and response conversion come from
-`worker`'s `http` feature; this crate adds the `Service` impl, an error type that
-records where the fetch failed, a body wrapper carrying that error type, and
-documentation of what does and does not work on Workers.
+## Composing with Tower layers on Workers
 
-## Composing with tower layers on Workers
-
-The service, its future and the response body are `Send + Sync`, so the usual
-tower plumbing applies:
+The service, its future and the response body are `Send + Sync`. For example,
+you can add a header in a layer and box the resulting service:
 
 ```rust,no_run
-use tower::{util::BoxCloneService, ServiceBuilder, ServiceExt as _};
+use bytes::Bytes;
+use http_body_util::Full;
+use tower::{ServiceBuilder, util::BoxCloneService};
 use tower_worker_fetch::{Body, Error, FetchService};
 
-# fn example() {
 let svc = ServiceBuilder::new()
-    .map_request(|mut req: http::Request<http_body_util::Full<bytes::Bytes>>| {
-        req.headers_mut().insert("user-agent", "my-worker/1.0".parse().unwrap());
+    .map_request(|mut req: http::Request<Full<Bytes>>| {
+        let agent = http::HeaderValue::from_static("my-worker/1.0");
+        req.headers_mut().insert("user-agent", agent);
         req
     })
     .service(FetchService::new());
 
 let boxed: BoxCloneService<_, http::Response<Body>, Error> = BoxCloneService::new(svc);
-# let _ = boxed;
-# }
 ```
 
 Works: `map_request`, `map_response`, `map_err`, `then`, `retry` with a `Clone`
 request body (`http_body_util::Full<Bytes>`), `BoxService`, `BoxCloneService`,
 `BoxCloneSyncService`, and anything else that only needs `Send`.
 
-Does **not** work: `tower::timeout`, `tower::buffer`, `tower::limit::rate`, and any
-layer that uses `tokio::time` or spawns tasks. Those compile for wasm32 but panic at
-first poll because there is no tokio runtime inside a Worker.
+Avoid `tower::timeout`, `tower::buffer`, `tower::limit::rate` and layers that use
+Tokio timers or spawn Tokio tasks. They can compile for wasm32 but panic at runtime
+because a Worker has no Tokio runtime.
+
+## Request extensions
+
+| Extension | Effect |
+|---|---|
+| `Timeout(Duration)` | Abort the fetch after the duration elapses, including time spent reading the body |
+| `tower_worker_fetch::AbortSignal` | Cancel the fetch when the caller’s signal fires |
+| `Redirect` | Set the redirect mode to `Follow` or `Manual`; omit it to preserve the original mode |
+
+Use `Redirect` instead of `worker::RequestRedirect`: `worker` reads a private
+type of the same name during conversion. It passes through `worker::Cf` as
+incoming metadata, not as outbound options such as `cacheTtl` or `resolveOverride`.
 
 ### Timeouts
 
-Use the platform's timer instead of `tower::timeout`. Put a `Timeout` in the request
-extensions:
+Use the platform’s timer instead of `tower::timeout`. Set the extension when
+building a request, or insert it later with `req.extensions_mut().insert(...)`:
 
 ```rust,no_run
 use std::time::Duration;
 use tower_worker_fetch::Timeout;
 
-# fn example(req: &mut http::Request<()>) {
-req.extensions_mut().insert(Timeout(Duration::from_secs(10)));
-# }
+let req = http::Request::get("https://example.com/")
+    .extension(Timeout(Duration::from_secs(10)))
+    .body(http_body_util::Empty::<bytes::Bytes>::new())
+    .unwrap();
 ```
 
 The service turns it into an `AbortSignal.timeout()` on the outgoing request (whole
@@ -100,14 +164,10 @@ milliseconds, rounded up, saturated to `u32::MAX`; the runtime's `setTimeout` ca
 about 24.8 days regardless). A caller-built `AbortSignal` with a timeout in the
 extensions still works, and the two combine: either one cancels the fetch.
 
-The timeout spans the whole exchange, including reading the body; that is how
-`AbortSignal.timeout()` works. A timeout that fires before the headers arrive fails
-the response future with an `Error` whose `is_abort()` and `is_timeout()` are both
-`true` (the runtime aborts with a `TimeoutError`, as the spec says) and `stage() ==
-Stage::Fetch`. One that fires while the body is still streaming surfaces from the
-`Body` with `stage() == Stage::Body` and the same `is_timeout()`. The alternative is
-racing the response future against `worker::Delay` with
-`futures_util::future::select`.
+A timeout before headers arrive fails the response future at `Stage::Fetch`.
+After headers arrive, it fails the streaming body at `Stage::Body`. In both
+cases `is_abort()` and `is_timeout()` return `true`. To limit only the wait for
+headers, race the response future against `worker::Delay` with `futures_util::future::select`.
 
 ### Cancel on drop
 
@@ -134,9 +194,10 @@ response, not a browser-style opaque one):
 ```rust,no_run
 use tower_worker_fetch::Redirect;
 
-# fn example(req: &mut http::Request<()>) {
-req.extensions_mut().insert(Redirect::Manual);
-# }
+let req = http::Request::get("https://example.com/")
+    .extension(Redirect::Manual)
+    .body(http_body_util::Empty::<bytes::Bytes>::new())
+    .unwrap();
 ```
 
 **`follow` forwards every header to the redirect target**, including `Cookie`,
@@ -154,7 +215,6 @@ do that in a layer:
 use tower::ServiceBuilder;
 use tower_worker_fetch::{Body, Error, FetchService, Redirect};
 
-# fn example() {
 let svc = ServiceBuilder::new()
     .map_request(|mut req: http::Request<http_body_util::Full<bytes::Bytes>>| {
         req.extensions_mut().insert(Redirect::Manual); // every request
@@ -166,28 +226,7 @@ let svc = ServiceBuilder::new()
         Err(err) => Err(Box::<dyn std::error::Error + Send + Sync>::from(err)),
     })
     .service(FetchService::new());
-# let _ = svc;
-# }
 ```
-
-## Request extensions
-
-The service honours three request extensions:
-
-| Extension | Effect |
-|---|---|
-| `Timeout(Duration)` | The fetch is aborted with a `TimeoutError` once the duration has elapsed, body included |
-| [`AbortSignal`](https://docs.rs/worker/latest/worker/struct.AbortSignal.html) | Set as the request's `signal`; aborting it cancels the fetch |
-| `Redirect` | `Follow` or `Manual`; set as the request's `redirect` mode (absent: left as-is, see Redirects) |
-
-`Timeout` and `AbortSignal` may both be present; they are combined with `AbortSignal.any`.
-
-`worker::RequestRedirect` in extensions is **ignored**: `worker` has two
-`RequestRedirect` types and its request conversion reads the private one, so there is
-no way for a caller to set it. Use `Redirect` instead. `worker::Cf` is passed through
-unchanged but is the metadata of an *incoming* request, not an outbound option; this
-crate makes no promise about it. Outbound `cf` options (`cacheTtl`, `resolveOverride`,
-...) are a candidate for a later release.
 
 ## Bodies
 
@@ -206,9 +245,9 @@ and disarms cancel-on-drop for it (see [Cancel on drop](#cancel-on-drop)).
 
 `Error` records the `Stage` at which the fetch failed (`Request`, `Fetch`, `Response`,
 `Body`), the JavaScript error's `name` and `code` when present, the message, and the
-`cause` chain (via `std::error::Error::source`). `Error::is_abort()` is `true` for any
-fetch cancelled through an `AbortSignal`; `Error::is_timeout()` narrows that to
-`AbortSignal.timeout()` (a `TimeoutError`). The runtime does not classify network
+`cause` chain (via `std::error::Error::source`). `Error::is_abort()` recognizes
+`AbortError` and `TimeoutError`; `Error::is_timeout()` recognizes only `TimeoutError`.
+A custom abort reason may produce neither name. The runtime does not classify network
 errors further: a connect or read timeout is a plain fetch failure, not `is_timeout()`.
 
 ## Threading
@@ -228,27 +267,14 @@ The reasoning is the one the `worker` crate uses throughout: Workers is single-t
 so these values never leave the isolate's thread. This crate contains no `unsafe` code
 of its own. Because the `Send` claims only hold without `atomics`, building for a wasm
 target with the `atomics` target feature enabled fails with a `compile_error!` that states
-this assumption. If you need the type system to say `!Send`, open an issue; a `!Send` twin
-would be additive.
-
-## Host builds
-
-The crate compiles on every target and works only on Cloudflare Workers. On a native
-host every call panics inside wasm-bindgen. Compiling on the host exists so that
-`cargo test`, `cargo doc`, rust-analyzer and downstream `cargo check` work without a
-`--target`. If your crate has native alternatives, depend on it only for wasm32:
-
-```toml
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-tower-worker-fetch = "0.1"
-```
+this assumption.
 
 ## License
 
 Licensed under either of
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <http://www.apache.org/licenses/LICENSE-2.0>)
-- MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
 
 at your option.
 
