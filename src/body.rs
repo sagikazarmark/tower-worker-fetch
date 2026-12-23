@@ -60,6 +60,7 @@ impl Body {
     /// tied to the fetch, so dropping it half-read does not abort anything.
     /// Use the caller-supplied [`AbortSignal`](crate::AbortSignal) extension
     /// if you still need to cancel the stream.
+    #[must_use]
     pub fn into_inner(mut self) -> worker::Body {
         if let Some(guard) = &mut self.guard {
             guard.disarm();
@@ -83,10 +84,10 @@ impl http_body::Body for Body {
             .poll_frame(cx)
             .map_err(|e| Error::from_worker(Stage::Body, e));
         // End of stream or a stream error: the fetch is over, nothing to cancel.
-        if matches!(polled, Poll::Ready(None | Some(Err(_)))) {
-            if let Some(guard) = this.guard {
-                guard.disarm();
-            }
+        if matches!(polled, Poll::Ready(None | Some(Err(_))))
+            && let Some(guard) = this.guard
+        {
+            guard.disarm();
         }
         polled
     }

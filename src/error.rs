@@ -68,22 +68,26 @@ pub struct Error {
 
 impl Error {
     /// The stage of the fetch at which the error occurred.
+    #[must_use]
     pub fn stage(&self) -> Stage {
         self.stage
     }
 
     /// The JavaScript error's `name`, when the error came from JavaScript and
     /// had one. `"AbortError"`, `"TimeoutError"`, `"TypeError"` are typical.
+    #[must_use]
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
 
     /// The JavaScript error's `code` property, when present.
+    #[must_use]
     pub fn code(&self) -> Option<&str> {
         self.code.as_deref()
     }
 
     /// The error message, without stage or name prefix.
+    #[must_use]
     pub fn message(&self) -> &str {
         &self.message
     }
@@ -95,6 +99,7 @@ impl Error {
     /// (`name == "TimeoutError"`; see [`Error::is_timeout`]). A signal aborted
     /// with a custom reason (`AbortController::abort_with_reason`) rejects the
     /// fetch with that reason instead, which this method cannot recognise.
+    #[must_use]
     pub fn is_abort(&self) -> bool {
         matches!(self.name.as_deref(), Some("AbortError" | "TimeoutError"))
     }
@@ -105,6 +110,7 @@ impl Error {
     /// This is the only timeout the runtime reports by name. Network-level
     /// timeouts (connect, read) surface as generic fetch failures and are not
     /// distinguishable.
+    #[must_use]
     pub fn is_timeout(&self) -> bool {
         self.name.as_deref() == Some("TimeoutError")
     }
@@ -298,9 +304,11 @@ mod tests {
             .uri("not a uri")
             .body(())
             .expect_err("invalid uri");
-        let err = Error::from_worker(Stage::Request, worker::Error::Http(http_err));
+        let worker_err = worker::Error::Http(http_err);
+        let message = worker_err.to_string();
+        let err = Error::from_worker(Stage::Request, worker_err);
         assert_eq!(err.stage(), Stage::Request);
-        assert!(!err.message().is_empty());
+        assert_eq!(err.message(), message);
     }
 
     #[test]
