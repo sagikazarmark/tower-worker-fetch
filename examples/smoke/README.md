@@ -31,7 +31,7 @@ Stop the Worker with Ctrl+C.
 
 The [fetch handler](src/lib.rs) sends requests to local helper routes.
 `/test-get` uses `FetchService::new()` to call `/echo`. `/test-binding` sends
-the same request through the `SELF` binding in [wrangler.toml](wrangler.toml).
+the same request through the `SELF` binding in [cloudflare.config.ts](cloudflare.config.ts).
 `/test-stream` reads `/echo-stream` one frame at a time.
 
 Try `/test-timeout-ext` to see how a `Timeout` interrupts a slow request.

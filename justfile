@@ -2,8 +2,8 @@ set lazy
 set default-list
 set ignore-comments
 
-# Run all CI jobs (except the smoke test: `devenv test`).
-ci: fmt clippy test package doc audit deny
+# Run all CI jobs (except the smoke test: `just test-smoke`).
+ci: check-workflows fmt clippy test package doc audit deny
 
 # Check formatting.
 fmt:
@@ -39,8 +39,19 @@ audit:
 deny:
     cargo deny --workspace --all-features --locked check
 
-# Smoke test a running smoke Worker (`devenv up wrangler-smoke`); `devenv test` does both.
-smoke url="http://127.0.0.1:8787" timeout="300":
+# Start a temporary Worker unless the development stack is already running.
+test-smoke:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! devenv processes list >/dev/null 2>&1; then
+        devenv up -d wrangler-smoke
+        trap 'devenv down' EXIT
+    fi
+    devenv processes wait --timeout 600
+    devenv shell -- just smoke
+
+# Smoke test a running smoke Worker (`devenv up wrangler-smoke`); `just test-smoke` does both.
+smoke url=env("SMOKE_URL", "http://127.0.0.1:8787") timeout="300":
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -66,3 +77,16 @@ smoke url="http://127.0.0.1:8787" timeout="300":
         fi
     done
     exit "$failed"
+
+# Validate GitHub Actions workflows.
+check-workflows:
+    actionlint .github/workflows/*.yaml
+
+# Stage the Nix-built Worker for local Wrangler and packaging.
+build-worker:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out=$(devenv build --no-tui outputs.worker | jq -er '."outputs.worker"')
+    rm -rf examples/smoke/build
+    cp -R "$out" examples/smoke/build
+    chmod -R u+w examples/smoke/build
