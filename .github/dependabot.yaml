@@ -10,6 +10,12 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: npm
+    directory: /examples/smoke
+    schedule: {interval: daily}
+    groups:
+      cloudflare: {patterns: ["cf", "wrangler"]}
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
