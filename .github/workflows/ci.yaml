@@ -65,11 +65,11 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cmd-format: devenv shell -- {0}
 
-      - name: Clippy
+      - name: Run Clippy
         run: just clippy
 
   test:
-    name: Test
+    name: Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -77,14 +77,14 @@ jobs:
       - *setup-devenv
       - *rust-cache
 
-      - name: Test
+      - name: Run tests
         run: just test
 
-      - name: Package
+      - name: Verify packages
         run: just package
 
   doc:
-    name: Doc
+    name: Docs
     runs-on: ubuntu-latest
 
     steps:
@@ -92,7 +92,7 @@ jobs:
       - *setup-devenv
       - *rust-cache
 
-      - name: Doc
+      - name: Build documentation
         run: just doc
 
   audit:
@@ -114,7 +114,7 @@ jobs:
       - *checkout
       - *setup-devenv
 
-      - name: Deny
+      - name: Check dependencies
         run: just deny
 
   smoke:
